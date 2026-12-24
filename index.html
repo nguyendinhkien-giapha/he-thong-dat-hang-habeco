@@ -3678,11 +3678,22 @@ async function writeAutoBackupNow(){
    setAutoBackupStatus('Cần bật lại quyền truy cập thư mục sao lưu',false);
    return;
   }
+  const payload=autoBackupPayload();
+  const json=JSON.stringify(payload,null,2);
+  // Luôn cập nhật bản mới nhất.
   const fileHandle=await autoBackupDirectoryHandle.getFileHandle('HABECO_AUTO_BACKUP.json',{create:true});
   const writable=await fileHandle.createWritable();
-  await writable.write(JSON.stringify(autoBackupPayload(),null,2));
+  await writable.write(json);
   await writable.close();
-  setAutoBackupStatus('Đã sao lưu tự động lúc '+new Date().toLocaleTimeString('vi-VN'),true);
+  // Tạo thêm một bản lưu theo ngày, giữ lại các ngày trước đó.
+  const now=new Date();
+  const dateKey=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+  const dailyHandle=await autoBackupDirectoryHandle.getFileHandle('HABECO_BACKUP_'+dateKey+'.json',{create:true});
+  const dailyWritable=await dailyHandle.createWritable();
+  await dailyWritable.write(json);
+  await dailyWritable.close();
+  try{localStorage.setItem('oanhson_habeco_last_backup',now.toISOString());}catch(e){}
+  setAutoBackupStatus('Đã sao lưu lúc '+now.toLocaleString('vi-VN')+' · có bản lưu theo ngày',true);
  }catch(err){
   setAutoBackupStatus('Lỗi sao lưu: '+(err?.message||'Không ghi được tệp'),false);
  }finally{autoBackupWriting=false;}
@@ -3692,6 +3703,18 @@ function queueAutoBackup(){
  clearTimeout(autoBackupTimer);
  autoBackupTimer=setTimeout(()=>writeAutoBackupNow(),700);
 }
+
+// Cố gắng ghi bản cuối khi tab bị ẩn hoặc trang chuẩn bị rời đi.
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='hidden'&&autoBackupEnabled)writeAutoBackupNow();
+});
+window.addEventListener('pagehide',()=>{
+ if(autoBackupEnabled)writeAutoBackupNow();
+});
+// Sao lưu định kỳ trong lúc phần mềm đang mở.
+setInterval(()=>{
+ if(autoBackupEnabled)writeAutoBackupNow();
+},5*60*1000);
 async function setupAutoBackup(){
  try{
   autoBackupDirectoryHandle=await loadAutoBackupHandle();
@@ -3699,7 +3722,7 @@ async function setupAutoBackup(){
    const p=await autoBackupDirectoryHandle.queryPermission({mode:'readwrite'});
    if(p==='granted'){
     autoBackupEnabled=true;
-    setAutoBackupStatus('Đã kết nối thư mục sao lưu · tự lưu sau mỗi lần chỉnh sửa',true);
+    setAutoBackupStatus('Đã kết nối · tự lưu sau chỉnh sửa, mỗi 5 phút và khi rời trang',true);
     queueAutoBackup();
    }else{
     setAutoBackupStatus('Đã lưu thư mục trước đó · bấm nút để cấp lại quyền',false);
@@ -3750,7 +3773,7 @@ async function toggleAutoBackup(){
   await saveAutoBackupHandle(handle);
   autoBackupEnabled=true;
   await writeAutoBackupNow();
-  setAutoBackupStatus('Đã bật · tệp HABECO_AUTO_BACKUP.json được cập nhật tự động',true);
+  setAutoBackupStatus('Đã bật · tự lưu sau chỉnh sửa, mỗi 5 phút và khi rời trang',true);
  }catch(err){
   if(err?.name!=='AbortError')alert('Không bật được sao lưu tự động: '+(err?.message||err));
  }
